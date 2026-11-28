@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>司順瑋 Bernie 的房間</title>
+  <style>
+    /* 配色沿用 AR 名片：森林綠、米色、金黃、紅棕 */
+    :root { --green: #1e3a2b; --beige: #f3e7d3; --gold: #e7b75f; --red: #6e3322; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: var(--green);
+      font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+    #pano { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    #pano.dragging { cursor: grabbing; }
+    #layer { position: fixed; inset: 0; pointer-events: none; }
+
+    /* ---------- 熱點：發光圓點 + 擴散光圈 + 名稱 ---------- */
+    .hotspot { position: absolute; transform: translate(-50%, -50%); pointer-events: auto;
+      border: 0; padding: 0; background: none; cursor: pointer; display: none; }
+    .hotspot .dot { display: block; width: 22px; height: 22px; border-radius: 50%; margin: 0 auto;
+      background: var(--gold); box-shadow: 0 0 0 3px rgba(255,255,255,.85), 0 0 14px 4px rgba(231,183,95,.8);
+      position: relative; transition: transform .15s; }
+    .hotspot .dot::after { content: ""; position: absolute; inset: -6px; border-radius: 50%;
+      border: 2px solid var(--gold); animation: ring 1.8s ease-out infinite; }
+    .hotspot.seen .dot { background: #cfc6b4; box-shadow: 0 0 0 3px rgba(255,255,255,.7); }
+    .hotspot.seen .dot::after { animation: none; border-color: transparent; }
+    .hotspot .tag { display: block; margin-top: 6px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+      background: rgba(30,58,43,.85); color: var(--beige); font-size: 12px; font-weight: 600; }
+    .hotspot:hover .dot, .hotspot:focus-visible .dot { transform: scale(1.2); }
+    @keyframes ring { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.9); opacity: 0; } }
+
+    /* ---------- 角色：坐在書桌旁，待機時輕微上下浮動 ---------- */
+    #avatar { position: absolute; pointer-events: auto; cursor: pointer; display: none;
+      transform-origin: 50% 100%; filter: drop-shadow(0 6px 8px rgba(0,0,0,.25)); }
+    #avatar img { display: block; width: 100%; height: 100%; object-fit: contain; animation: bob 3.2s ease-in-out infinite; }
+    #avatar .bubble-hint { position: absolute; left: 50%; top: -6px; transform: translate(-50%, -100%);
+      padding: 4px 10px; border-radius: 12px; background: var(--beige); color: var(--green);
+      font-size: 12px; font-weight: 700; white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,.25);
+      animation: pop .4s ease-out both; }
+    @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5%); } }
+    @keyframes pop { from { transform: translate(-50%, -80%) scale(.6); opacity: 0; } }
+
+    /* ---------- 底部面板（物件資訊與問答共用） ---------- */
+    #sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; max-height: 58vh; overflow-y: auto;
+      margin: 0 auto; max-width: 560px; padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+      background: rgba(243,231,211,.97); border-radius: 18px 18px 0 0; box-shadow: 0 -6px 24px rgba(0,0,0,.35);
+      transform: translateY(105%); transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+    #sheet.open { transform: none; }
+    #sheet h2 { margin: 0 32px 6px 0; font-size: 18px; color: var(--red); }
+    #sheet .lead { margin: 0 0 10px; font-size: 14px; line-height: 1.6; }
+    #sheet .item { margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(30,58,43,.06);
+      font-size: 13px; line-height: 1.55; opacity: 0; transform: translateY(8px); }
+    #sheet.open .item { animation: rise .35s ease-out forwards; }
+    #sheet .item b { display: block; font-size: 14px; }
+    @keyframes rise { to { opacity: 1; transform: none; } }
+    #sheet .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    #sheet .links a { display: inline-flex; align-items: center; min-height: 38px; padding: 0 14px; border-radius: 19px;
+      background: var(--green); color: var(--beige); font-size: 13px; font-weight: 700; text-decoration: none; }
+    #close { position: absolute; right: 10px; top: 10px; width: 32px; height: 32px; border: 0; border-radius: 50%;
+      background: rgba(30,58,43,.1); color: var(--green); font-size: 18px; line-height: 1; cursor: pointer; }
+    #faq { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 10px; }
+    #faq button { min-height: 40px; padding: 4px 8px; border-radius: 10px; border: 1px solid rgba(30,58,43,.25);
+      background: #fff8ec; color: var(--green); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    #faq button.playing { background: var(--gold); border-color: var(--gold); }
+    #line { min-height: 1.6em; margin: 0; font-size: 14px; line-height: 1.6; }
+
+    /* ---------- 開場、提示、音效開關 ---------- */
+    #start { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 14px; padding: 24px; text-align: center;
+      background: rgba(30,58,43,.82); color: var(--beige); transition: opacity .4s; }
+    #start.hide { opacity: 0; pointer-events: none; }
+    #start h1 { margin: 0; font-size: 22px; }
+    #start p { margin: 0; font-size: 14px; line-height: 1.6; opacity: .9; }
+    #start button { min-height: 46px; padding: 0 28px; border: 0; border-radius: 23px; background: var(--gold);
+      color: var(--green); font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
+    #toast { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); z-index: 5; transform: translateX(-50%);
+      max-width: 92vw; padding: 8px 14px; border-radius: 16px; background: rgba(30,58,43,.88); color: var(--beige);
+      font-size: 13px; line-height: 1.5; text-align: center; opacity: 0; transition: opacity .4s; pointer-events: none; }
+    #toast.show { opacity: 1; }
+    #sound { position: fixed; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 6; min-height: 34px;
+      padding: 0 12px; border: 0; border-radius: 17px; background: rgba(30,58,43,.8); color: var(--beige);
+      font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <canvas id="pano" aria-label="360 度房間全景，拖曳可旋轉視角"></canvas>
+  <div id="layer">
+    <div id="avatar" role="button" tabindex="0" aria-label="和我聊聊"><img id="avatarImg" src="assets/avatar/idle.webp" alt="司順瑋的角色"></div>
+  </div>
+  <div id="toast"></div>
+  <button id="sound" type="button">音效：開</button>
+  <section id="sheet" aria-live="polite"><button id="close" type="button" aria-label="關閉">×</button><div id="sheetBody"></div></section>
+  <div id="start">
+    <h1>司順瑋 Bernie 的房間</h1>
+    <p>拖曳畫面可以環顧四周，<br>點發光的物件認識我，也可以點我問問題。</p>
+    <button id="enter" type="button">進入房間</button>
+  </div>
+  <audio id="voice" preload="auto" playsinline></audio>
+
+<script>
+(() => {
+  // ================= 全景檢視（WebGL，不依賴外部函式庫） =================
+  const canvas = document.getElementById('pano');
+  const gl = canvas.getContext('webgl', { antialias: false });
+  const view = { yaw: 0, pitch: -5, vy: 0, vp: 0, fov: 70 };
+  const rad = d => d * Math.PI / 180;
+  const dir = (yaw, pitch) => [Math.sin(rad(yaw)) * Math.cos(rad(pitch)), Math.sin(rad(pitch)), -Math.cos(rad(yaw)) * Math.cos(rad(pitch))];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+  function basis() {
+    const f = dir(view.yaw, view.pitch);
+    let r = [-f[2], 0, f[0]];
+    const len = Math.hypot(r[0], r[2]) || 1; r = [r[0] / len, 0, r[2] / len];
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const ty = Math.tan(rad(view.fov) / 2), tx = ty * canvas.width / canvas.height;
+    return { f, r, u, tx, ty };
+  }
+
+  const vs = 'attribute vec2 p; varying vec2 v; void main(){ v = p; gl_Position = vec4(p, 0.0, 1.0); }';
+  const fs = `precision highp float; varying vec2 v; uniform sampler2D tex; uniform vec3 f, r, u; uniform float tx, ty;
+    void main(){ vec3 d = normalize(f + v.x * tx * r + v.y * ty * u);
+      float yaw = degrees(atan(d.x, -d.z)); float pitch = degrees(asin(clamp(d.y, -1.0, 1.0)));
+      gl_FragColor = texture2D(tex, vec2(fract((yaw - 90.0) / 360.0), (90.0 - pitch) / 180.0)); }`;
+  function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = n => gl.getUniformLocation(prog, n);
+  const uni = { f: U('f'), r: U('r'), u: U('u'), tx: U('tx'), ty: U('ty') };
+  let texReady = false;
+
+  function loadPanorama(src) {
+    const img = new Image();
+    img.onload = () => {
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+      // 全景圖寬高需為 2 的次方（例如 4096×2048），才能左右無縫重複
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      texReady = true;
+    };
+    img.src = src;
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    view.fov = innerWidth < innerHeight ? 82 : 68;   // 手機直拿時視角放寬一點
+  }
+  addEventListener('resize', resize); resize();
+
+  // 世界方向 → 螢幕座標（給熱點與角色用）
+  function project(yaw, pitch, b) {
+    const d = dir(yaw, pitch), z = dot(d, b.f);
+    if (z < 0.15) return null;
+    return { x: (dot(d, b.r) / (z * b.tx) + 1) / 2 * innerWidth, y: (1 - dot(d, b.u) / (z * b.ty)) / 2 * innerHeight };
+  }
+
+  // ================= 拖曳旋轉（含慣性） =================
+  let drag = null;
+  canvas.addEventListener('pointerdown', e => {
+    drag = { x: e.clientX, y: e.clientY, t: performance.now() };
+    canvas.setPointerCapture(e.pointerId); canvas.classList.add('dragging'); view.vy = view.vp = 0;
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const k = view.fov / innerHeight;                    // 拖過的像素換算成角度
+    const dYaw = -(e.clientX - drag.x) * k, dPitch = (e.clientY - drag.y) * k;
+    const dt = Math.max(1, performance.now() - drag.t);
+    view.yaw += dYaw; view.pitch += dPitch; view.vy = dYaw / dt * 16; view.vp = dPitch / dt * 16;
+    drag = { x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  const endDrag = () => { drag = null; canvas.classList.remove('dragging'); };
+  canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('wheel', e => { e.preventDefault(); view.fov = Math.min(90, Math.max(45, view.fov + e.deltaY * 0.03)); }, { passive: false });
+
+  // 轉向某個物件（點熱點時鏡頭會轉過去）
+  let aim = null;
+  function lookAt(yaw, pitch) {
+    let d = ((yaw - view.yaw) % 360 + 540) % 360 - 180;
+    aim = { yaw: view.yaw + d, pitch };
+  }
+
+  // ================= 音效（Web Audio 合成，不需要音檔） =================
+  let actx = null, soundOn = true;
+  function tone(freqs, dur = 0.09, type = 'sine', gain = 0.12) {
+    if (!soundOn || !actx) return;
+    const t0 = actx.currentTime;
+    freqs.forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t0 + i * dur);
+      g.gain.setValueAtTime(0, t0 + i * dur); g.gain.linearRampToValueAtTime(gain, t0 + i * dur + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + (i + 1) * dur + 0.08);
+      o.connect(g).connect(actx.destination); o.start(t0 + i * dur); o.stop(t0 + (i + 1) * dur + 0.1);
+    });
+  }
+  const sfx = { open: () => tone([660, 880], 0.07), close: () => tone([520], 0.06, 'sine', 0.08),
+                pick: () => tone([980], 0.05, 'triangle', 0.08), enter: () => tone([523, 659, 784], 0.09) };
+  const soundBtn = document.getElementById('sound');
+  soundBtn.addEventListener('click', () => { soundOn = !soundOn; soundBtn.textContent = '音效：' + (soundOn ? '開' : '關'); voice.muted = !soundOn; });
+
+  // ================= 面板 =================
+  const sheet = document.getElementById('sheet'), body = document.getElementById('sheetBody');
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  function openSheet(fill) { body.textContent = ''; fill(body); sheet.classList.add('open'); sheet.scrollTop = 0; sfx.open(); }
+  function closeSheet() { if (!sheet.classList.contains('open')) return; sheet.classList.remove('open'); stopSpeaking(); sfx.close(); }
+  document.getElementById('close').addEventListener('click', closeSheet);
+
+  function showInfo(h) {
+    openSheet(b => {
+      b.appendChild(el('h2', null, h.title));
+      if (h.lead) b.appendChild(el('p', 'lead', h.lead));
+      (h.items || []).forEach((it, i) => {
+        const d = el('div', 'item'); d.style.animationDelay = (0.05 + i * 0.07) + 's';
+        d.appendChild(el('b', null, it.h)); d.appendChild(document.createTextNode(it.t)); b.appendChild(d);
+      });
+      if (h.links && h.links.length) {
+        const box = el('div', 'links');
+        h.links.forEach(l => { const a = el('a', null, l.label); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; box.appendChild(a); });
+        b.appendChild(box);
+      }
+    });
+  }
+
+  // ================= 角色：嘴型、逐句字幕、問答 =================
+  const voice = document.getElementById('voice');
+  const avatarImg = document.getElementById('avatarImg');
+  const poses = {};
+  ['idle', 'talking', 'greet', 'greet_talking'].forEach(p => { const i = new Image(); i.src = `assets/avatar/${p}.webp`; poses[p] = i.src; });
+  let speaking = false, raf = 0, env = null, voiced = null, lines = [], lineIdx = -1, current = null, greeting = false;
+  const setPose = p => { if (avatarImg.dataset.pose !== p) { avatarImg.dataset.pose = p; avatarImg.src = poses[p]; } };
+
+  function splitLines(text) {
+    const out = [];
+    (text.match(/[^。！？!?；]+[。！？!?；]*/g) || [text]).forEach(s => {
+      s = s.trim(); if (!s) return;
+      if (s.length <= 24) { out.push(s); return; }
+      let buf = '';
+      (s.match(/[^，,、]+[，,、]*/g) || [s]).forEach(part => { if (buf && (buf + part).length > 24) { out.push(buf); buf = ''; } buf += part; });
+      if (buf) out.push(buf);
+    });
+    return out;
+  }
+  function updateLine() {
+    const lineEl = document.getElementById('line');
+    if (!lineEl || !lines.length) return;
+    const ms = env ? env.frameMs : 40;
+    let p = voice.duration ? voice.currentTime / voice.duration : 0;
+    if (voiced && voiced.length) {
+      const f = Math.min(voiced.length - 1, Math.floor(voice.currentTime * 1000 / ms));
+      p = voiced[f] / Math.max(1, voiced.at(-1));
+    }
+    const total = lines.reduce((a, l) => a + l.length, 0);
+    let acc = 0, idx = lines.length - 1;
+    for (let i = 0; i < lines.length; i++) { acc += lines[i].length; if (p < acc / total) { idx = i; break; } }
+    if (idx !== lineIdx) { lineIdx = idx; lineEl.textContent = lines[idx]; }
+  }
+  function mouthLoop() {
+    if (!speaking) return;
+    const ms = env ? env.frameMs : 40, f = Math.floor(voice.currentTime * 1000 / ms);
+    const v = env ? (env.env[f] || 0) : 0.5;
+    const open = v > 0.3 && Math.floor(f / 2) % 2 === 0;
+    setPose(greeting ? (open ? 'greet_talking' : 'greet') : (open ? 'talking' : 'idle'));
+    updateLine();
+    raf = requestAnimationFrame(mouthLoop);
+  }
+  function stopSpeaking() {
+    speaking = false; cancelAnimationFrame(raf); voice.pause(); setPose('idle');
+    document.querySelectorAll('#faq button').forEach(b => b.classList.remove('playing'));
+  }
+  const envCache = {};
+  const loadEnv = url => url ? (envCache[url] ? Promise.resolve(envCache[url])
+    : fetch(url).then(r => r.ok ? r.json() : null).then(d => (envCache[url] = d)).catch(() => null)) : Promise.resolve(null);
+
+  function speak(item, opts = {}) {
+    stopSpeaking();
+    current = item; greeting = !!opts.greet;
+    lines = splitLines(item.text || ''); lineIdx = -1;
+    const lineEl = document.getElementById('line'); if (lineEl) lineEl.textContent = lines[0] || '';
+    if (!item.audio) return;
+    env = envCache[item.env] || null;
+    voiced = env ? (s => env.env.map(v => (s += v > 0.15 ? 1 : 0)))(0) : null;
+    loadEnv(item.env).then(d => { if (current === item && d) { env = d; let s = 0; voiced = d.env.map(v => (s += v > 0.15 ? 1 : 0)); } });
+    voice.src = item.audio; voice.currentTime = 0;
+    // iPhone 規定聲音要在點擊當下開始播放
+    voice.play().then(() => {
+      speaking = true; mouthLoop();
+      document.querySelectorAll('#faq button').forEach(b => b.classList.toggle('playing', b.dataset.id === item.id));
+    }).catch(() => {});
+  }
+  voice.addEventListener('ended', () => { stopSpeaking(); greeting = false; });
+
+  let faqItems = [];
+  function openChat(first) {
+    openSheet(b => {
+      b.appendChild(el('h2', null, '想知道什麼？'));
+      b.appendChild(el('p', null, '')).id = 'line';
+      const grid = el('div'); grid.id = 'faq';
+      faqItems.forEach(it => {
+        const btn = el('button', null, it.q); btn.type = 'button'; btn.dataset.id = it.id;
+        btn.addEventListener('click', () => {
+          sfx.pick();
+          if (speaking && current === it) { stopSpeaking(); return; }
+          speak(it);
+        });
+        grid.appendChild(btn);
+      });
+      b.appendChild(grid);
+    });
+    if (first) speak(first, { greet: true });
+  }
+
+  // ================= 熱點與角色定位 =================
+  const layer = document.getElementById('layer'), avatar = document.getElementById('avatar');
+  let room = null, spots = [];
+  const toast = document.getElementById('toast');
+  function say(text, ms = 4000) { toast.textContent = text; toast.classList.add('show'); clearTimeout(say.t); say.t = setTimeout(() => toast.classList.remove('show'), ms); }
+
+  function place() {
+    const b = basis();
+    spots.forEach(s => {
+      const p = project(s.h.yaw, s.h.pitch, b);
+      const vis = p && p.x > -40 && p.x < innerWidth + 40 && p.y > -40 && p.y < innerHeight + 40;
+      s.node.style.display = vis ? 'block' : 'none';
+      if (vis) { s.node.style.left = p.x + 'px'; s.node.style.top = p.y + 'px'; }
+    });
+    if (room) {
+      const c = room.character, foot = project(c.yaw, c.pitch, b), head = project(c.yaw, c.pitch + c.height, b);
+      if (foot && head) {
+        const h = Math.max(10, foot.y - head.y), w = h * 600 / 748;
+        Object.assign(avatar.style, { display: 'block', left: (foot.x - w / 2) + 'px', top: (foot.y - h) + 'px', width: w + 'px', height: h + 'px' });
+      } else avatar.style.display = 'none';
+    }
+  }
+
+  function frame() {
+    if (aim) {
+      view.yaw += (aim.yaw - view.yaw) * 0.12; view.pitch += (aim.pitch - view.pitch) * 0.12;
+      if (Math.abs(aim.yaw - view.yaw) < 0.2 && Math.abs(aim.pitch - view.pitch) < 0.2) aim = null;
+    } else if (!drag) {
+      view.yaw += view.vy; view.pitch += view.vp; view.vy *= 0.92; view.vp *= 0.92;
+    }
+    view.pitch = Math.max(-60, Math.min(50, view.pitch));
+    if (texReady) {
+      const b = basis();
+      gl.uniform3fv(uni.f, b.f); gl.uniform3fv(uni.r, b.r); gl.uniform3fv(uni.u, b.u);
+      gl.uniform1f(uni.tx, b.tx); gl.uniform1f(uni.ty, b.ty);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    place();
+    requestAnimationFrame(frame);
+  }
+
+  Promise.all([fetch('room.json').then(r => r.json()), fetch('faq.json').then(r => r.json()).catch(() => ({ items: [] }))])
+    .then(([r, faq]) => {
+      room = r; faqItems = faq.items || [];
+      const qs = new URLSearchParams(location.search);   // 測試用：?yaw=90&pitch=0 指定起始視角
+      view.yaw = qs.has('yaw') ? +qs.get('yaw') : r.start.yaw; view.pitch = qs.has('pitch') ? +qs.get('pitch') : r.start.pitch;
+      loadPanorama(r.panorama);
+      r.hotspots.forEach(h => {
+        const n = el('button', 'hotspot'); n.type = 'button'; n.setAttribute('aria-label', h.title);
+        n.appendChild(el('span', 'dot')); n.appendChild(el('span', 'tag', h.label));
+        n.addEventListener('click', () => { n.classList.add('seen'); lookAt(h.yaw, Math.max(-20, h.pitch - 8)); showInfo(h); });
+        layer.appendChild(n); spots.push({ h, node: n });
+      });
+      requestAnimationFrame(frame);
+    });
+
+  const talk = () => {
+    const c = room.character;
+    lookAt(c.yaw + 4, c.pitch + c.height / 2 - 6);
+    openChat(null);
+  };
+  avatar.addEventListener('click', talk);
+  avatar.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); talk(); } });
+
+  // ================= 開場：點「進入房間」才能播放聲音 =================
+  document.getElementById('enter').addEventListener('click', () => {
+    if (!room) return;
+    try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+    document.getElementById('start').classList.add('hide');
+    sfx.enter();
+    const c = room.character;
+    lookAt(c.yaw + 4, c.pitch + c.height / 2 - 6);
+    const hint = room.character.hint;
+    const intro = faqItems.find(i => i.id === room.character.introFaq);
+    if (intro) openChat(intro);
+    if (hint) setTimeout(() => say(hint, 6000), 600);
+    // 角色頭上的小對話框
+    const tip = el('div', 'bubble-hint', '點我問問題'); avatar.appendChild(tip);
+    setTimeout(() => tip.remove(), 8000);
+  });
+})();
+</script>
+</body>
+</html>

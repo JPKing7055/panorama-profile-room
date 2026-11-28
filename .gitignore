@@ -1,0 +1,12 @@
+__pycache__/
+.env
+.env.*
+!.env.example
+.venv/
+*.wav
+*.ckpt
+*.pth
+private/
+.vscode/
+Thumbs.db
+desktop.ini
