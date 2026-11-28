@@ -26,6 +26,15 @@
     .hotspot.seen .dot::after { animation: none; border-color: transparent; }
     .hotspot .tag { display: block; margin-top: 6px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
       background: rgba(30,58,43,.85); color: var(--beige); font-size: 12px; font-weight: 600; }
+    .hotspot.door .dot { background: var(--green); box-shadow: 0 0 0 3px var(--gold), 0 0 14px 4px rgba(30,58,43,.6); }
+    .hotspot.door .dot::before { content: "➜"; position: absolute; inset: 0; display: flex; align-items: center;
+      justify-content: center; color: var(--beige); font-size: 12px; font-weight: 800; }
+    .hotspot.door .dot::after { border-color: var(--green); }
+    .hotspot.door .tag { background: var(--gold); color: var(--green); }
+    #fade { position: fixed; inset: 0; z-index: 8; background: #120e0a; opacity: 0; pointer-events: none; transition: opacity .35s; }
+    #fade.on { opacity: 1; pointer-events: auto; }
+    #roomName { position: fixed; left: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 6; padding: 6px 12px;
+      border-radius: 16px; background: rgba(30,58,43,.8); color: var(--beige); font-size: 12px; font-weight: 700; }
     .hotspot:hover .dot, .hotspot:focus-visible .dot { transform: scale(1.2); }
     @keyframes ring { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.9); opacity: 0; } }
 
@@ -88,6 +97,8 @@
     <div id="avatar" role="button" tabindex="0" aria-label="和我聊聊"><img id="avatarImg" src="assets/avatar/idle.webp" alt="司順瑋的角色"></div>
   </div>
   <div id="toast"></div>
+  <div id="fade"></div>
+  <div id="roomName"></div>
   <button id="sound" type="button">音效：開</button>
   <section id="sheet" aria-live="polite"><button id="close" type="button" aria-label="關閉">×</button><div id="sheetBody"></div></section>
   <div id="start">
@@ -131,27 +142,33 @@
   const U = n => gl.getUniformLocation(prog, n);
   const uni = { f: U('f'), r: U('r'), u: U('u'), tx: U('tx'), ty: U('ty') };
   let texReady = false;
+  const tex = gl.createTexture();
+  const imgCache = {};
 
-  function loadPanorama(src) {
-    const img = new Image();
-    img.onload = () => {
-      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
-      // 全景圖寬高需為 2 的次方（例如 4096×2048），才能左右無縫重複
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      texReady = true;
-    };
-    img.src = src;
+  // 預先下載全景圖；切換房間時直接取用，不會等待
+  function loadImage(src) {
+    if (!imgCache[src]) imgCache[src] = new Promise((ok, fail) => {
+      const img = new Image(); img.onload = () => ok(img); img.onerror = fail; img.src = src;
+    });
+    return imgCache[src];
+  }
+  async function setPanorama(src) {
+    const img = await loadImage(src);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+    // 全景圖寬高需為 2 的次方（例如 4096×2048），才能左右無縫重複
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    texReady = true;
   }
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    view.fov = innerWidth < innerHeight ? 82 : 68;   // 手機直拿時視角放寬一點
+    view.baseFov = view.fov = innerWidth < innerHeight ? 82 : 68;   // 手機直拿時視角放寬一點
   }
   addEventListener('resize', resize); resize();
 
@@ -201,7 +218,8 @@
     });
   }
   const sfx = { open: () => tone([660, 880], 0.07), close: () => tone([520], 0.06, 'sine', 0.08),
-                pick: () => tone([980], 0.05, 'triangle', 0.08), enter: () => tone([523, 659, 784], 0.09) };
+                pick: () => tone([980], 0.05, 'triangle', 0.08), enter: () => tone([523, 659, 784], 0.09),
+                door: () => tone([196, 147], 0.12, 'triangle', 0.1) };
   const soundBtn = document.getElementById('sound');
   soundBtn.addEventListener('click', () => { soundOn = !soundOn; soundBtn.textContent = '音效：' + (soundOn ? '開' : '關'); voice.muted = !soundOn; });
 
@@ -318,7 +336,7 @@
 
   // ================= 熱點與角色定位 =================
   const layer = document.getElementById('layer'), avatar = document.getElementById('avatar');
-  let room = null, spots = [];
+  let room = null, scene = null, spots = [], moving = false;
   const toast = document.getElementById('toast');
   function say(text, ms = 4000) { toast.textContent = text; toast.classList.add('show'); clearTimeout(say.t); say.t = setTimeout(() => toast.classList.remove('show'), ms); }
 
@@ -330,13 +348,13 @@
       s.node.style.display = vis ? 'block' : 'none';
       if (vis) { s.node.style.left = p.x + 'px'; s.node.style.top = p.y + 'px'; }
     });
-    if (room) {
-      const c = room.character, foot = project(c.yaw, c.pitch, b), head = project(c.yaw, c.pitch + c.height, b);
+    if (scene && scene.character) {
+      const c = scene.character, foot = project(c.yaw, c.pitch, b), head = project(c.yaw, c.pitch + c.height, b);
       if (foot && head) {
         const h = Math.max(10, foot.y - head.y), w = h * 600 / 748;
         Object.assign(avatar.style, { display: 'block', left: (foot.x - w / 2) + 'px', top: (foot.y - h) + 'px', width: w + 'px', height: h + 'px' });
       } else avatar.style.display = 'none';
-    }
+    } else avatar.style.display = 'none';
   }
 
   function frame() {
@@ -357,23 +375,73 @@
     requestAnimationFrame(frame);
   }
 
-  Promise.all([fetch('room.json').then(r => r.json()), fetch('faq.json').then(r => r.json()).catch(() => ({ items: [] }))])
-    .then(([r, faq]) => {
-      room = r; faqItems = faq.items || [];
-      const qs = new URLSearchParams(location.search);   // 測試用：?yaw=90&pitch=0 指定起始視角
-      view.yaw = qs.has('yaw') ? +qs.get('yaw') : r.start.yaw; view.pitch = qs.has('pitch') ? +qs.get('pitch') : r.start.pitch;
-      loadPanorama(r.panorama);
-      r.hotspots.forEach(h => {
-        const n = el('button', 'hotspot'); n.type = 'button'; n.setAttribute('aria-label', h.title);
-        n.appendChild(el('span', 'dot')); n.appendChild(el('span', 'tag', h.label));
-        n.addEventListener('click', () => { n.classList.add('seen'); lookAt(h.yaw, Math.max(-20, h.pitch - 8)); showInfo(h); });
-        layer.appendChild(n); spots.push({ h, node: n });
+  function buildHotspots() {
+    spots.forEach(sp => sp.node.remove()); spots = [];
+    scene.hotspots.forEach(h => {
+      const n = el('button', 'hotspot' + (h.goto ? ' door' : '')); n.type = 'button'; n.setAttribute('aria-label', h.title);
+      n.appendChild(el('span', 'dot')); n.appendChild(el('span', 'tag', h.label));
+      n.addEventListener('click', () => {
+        if (h.goto) { goTo(h); return; }
+        n.classList.add('seen'); lookAt(h.yaw, Math.max(-20, h.pitch - 8)); showInfo(h);
       });
+      layer.appendChild(n); spots.push({ h, node: n });
+    });
+  }
+
+  async function enterScene(id, startView) {
+    scene = room.scenes[id]; scene.id = id;
+    await setPanorama(scene.panorama);
+    const v = startView || scene.start;
+    view.yaw = v.yaw; view.pitch = v.pitch; view.vy = view.vp = 0; aim = null;
+    buildHotspots();
+    document.getElementById('roomName').textContent = scene.name;
+    const url = new URL(location.href); url.searchParams.set('room', id); history.replaceState(null, '', url);
+  }
+
+  // 走進門：鏡頭轉向門、往前推近並淡出，換房間後再淡入
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function animateFov(to, ms) {
+    const from = view.fov, t0 = performance.now();
+    return new Promise(done => {
+      const step = () => {
+        const k = Math.min(1, (performance.now() - t0) / ms), e = k * k * (3 - 2 * k);
+        view.fov = from + (to - from) * e;
+        k < 1 ? requestAnimationFrame(step) : done();
+      };
+      step();
+    });
+  }
+  async function goTo(h) {
+    if (moving) return;
+    moving = true;
+    closeSheet(); stopSpeaking();
+    lookAt(h.yaw, h.pitch);
+    await sleep(450);
+    sfx.door();
+    const fade = document.getElementById('fade');
+    fade.classList.add('on');
+    await animateFov(view.baseFov * 0.55, 380);
+    try { await enterScene(h.goto); } catch (e) { say('房間載入失敗，請稍後再試'); }
+    view.fov = view.baseFov * 0.8;
+    fade.classList.remove('on');
+    await animateFov(view.baseFov, 450);
+    moving = false;
+  }
+
+  Promise.all([fetch('room.json').then(r => r.json()), fetch('faq.json').then(r => r.json()).catch(() => ({ items: [] }))])
+    .then(async ([r, faq]) => {
+      room = r; faqItems = faq.items || [];
+      // 網址參數：?room=hobby 直接進某個房間；?yaw=90&pitch=0 指定視角（調整熱點位置時好用）
+      const qs = new URLSearchParams(location.search);
+      const id = room.scenes[qs.get('room')] ? qs.get('room') : room.start;
+      const sv = room.scenes[id].start;
+      await enterScene(id, { yaw: qs.has('yaw') ? +qs.get('yaw') : sv.yaw, pitch: qs.has('pitch') ? +qs.get('pitch') : sv.pitch });
+      Object.values(room.scenes).forEach(sc => loadImage(sc.panorama).catch(() => {}));
       requestAnimationFrame(frame);
     });
 
   const talk = () => {
-    const c = room.character;
+    const c = scene.character;
     lookAt(c.yaw + 4, c.pitch + c.height / 2 - 6);
     openChat(null);
   };
@@ -382,16 +450,16 @@
 
   // ================= 開場：點「進入房間」才能播放聲音 =================
   document.getElementById('enter').addEventListener('click', () => {
-    if (!room) return;
+    if (!scene) return;
     try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
     document.getElementById('start').classList.add('hide');
     sfx.enter();
-    const c = room.character;
+    const c = scene.character;
+    if (!c) { say('拖曳畫面環顧四周，點發光的物件看看；穿過門可以回到書房。', 6000); return; }
     lookAt(c.yaw + 4, c.pitch + c.height / 2 - 6);
-    const hint = room.character.hint;
-    const intro = faqItems.find(i => i.id === room.character.introFaq);
+    const intro = faqItems.find(i => i.id === c.introFaq);
     if (intro) openChat(intro);
-    if (hint) setTimeout(() => say(hint, 6000), 600);
+    if (c.hint) setTimeout(() => say(c.hint, 6000), 600);
     // 角色頭上的小對話框
     const tip = el('div', 'bubble-hint', '點我問問題'); avatar.appendChild(tip);
     setTimeout(() => tip.remove(), 8000);
