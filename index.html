@@ -128,8 +128,15 @@
   }
 
   const vs = 'attribute vec2 p; varying vec2 v; void main(){ v = p; gl_Position = vec4(p, 0.0, 1.0); }';
-  const fs = `precision highp float; varying vec2 v; uniform sampler2D tex; uniform vec3 f, r, u; uniform float tx, ty;
+  const fs = `precision highp float; varying vec2 v; uniform sampler2D tex; uniform vec3 f, r, u; uniform float tx, ty, wide, span, hu;
     void main(){ vec3 d = normalize(f + v.x * tx * r + v.y * ty * u);
+      if (wide > 0.5) {
+        // 半景：圖片貼在圓柱上，水平涵蓋 span 弧度，垂直依圖片比例
+        float a = atan(d.x, -d.z); float t = d.y / length(d.xz);
+        vec2 uv = vec2(0.5 + a / span, 0.5 - t / hu);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { gl_FragColor = vec4(0.07, 0.06, 0.05, 1.0); return; }
+        gl_FragColor = texture2D(tex, uv); return;
+      }
       float yaw = degrees(atan(d.x, -d.z)); float pitch = degrees(asin(clamp(d.y, -1.0, 1.0)));
       gl_FragColor = texture2D(tex, vec2(fract((yaw - 90.0) / 360.0), (90.0 - pitch) / 180.0)); }`;
   function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
@@ -140,7 +147,7 @@
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const U = n => gl.getUniformLocation(prog, n);
-  const uni = { f: U('f'), r: U('r'), u: U('u'), tx: U('tx'), ty: U('ty') };
+  const uni = { f: U('f'), r: U('r'), u: U('u'), tx: U('tx'), ty: U('ty'), wide: U('wide'), span: U('span'), hu: U('hu') };
   let texReady = false;
   const tex = gl.createTexture();
   const imgCache = {};
@@ -364,11 +371,25 @@
     } else if (!drag) {
       view.yaw += view.vy; view.pitch += view.vp; view.vy *= 0.92; view.vp *= 0.92;
     }
-    view.pitch = Math.max(-60, Math.min(50, view.pitch));
+    const w = scene && scene.wide;
+    if (w) {
+      const span = rad(w.hfov), hu = span * w.aspect;            // 圖片在圓柱上的寬、高
+      const topPitch = Math.atan(hu / 2) * 180 / Math.PI;       // 圖片上緣的仰角
+      if (!moving) view.fov = Math.min(view.fov, topPitch * 2 * 0.96);
+      const halfH = Math.atan(Math.tan(rad(view.fov) / 2) * canvas.width / canvas.height) * 180 / Math.PI;
+      const yawLim = Math.max(0, w.hfov / 2 - halfH), pitchLim = Math.max(0, topPitch - view.fov / 2);
+      view.yaw = Math.max(-yawLim, Math.min(yawLim, view.yaw));
+      view.pitch = Math.max(-pitchLim, Math.min(pitchLim, view.pitch));
+      if (aim) { aim.yaw = Math.max(-yawLim, Math.min(yawLim, aim.yaw)); aim.pitch = Math.max(-pitchLim, Math.min(pitchLim, aim.pitch)); }
+    } else {
+      view.pitch = Math.max(-60, Math.min(50, view.pitch));
+    }
     if (texReady) {
       const b = basis();
       gl.uniform3fv(uni.f, b.f); gl.uniform3fv(uni.r, b.r); gl.uniform3fv(uni.u, b.u);
       gl.uniform1f(uni.tx, b.tx); gl.uniform1f(uni.ty, b.ty);
+      gl.uniform1f(uni.wide, w ? 1 : 0);
+      if (w) { gl.uniform1f(uni.span, rad(w.hfov)); gl.uniform1f(uni.hu, rad(w.hfov) * w.aspect); }
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     place();
@@ -393,6 +414,7 @@
     await setPanorama(scene.panorama);
     const v = startView || scene.start;
     view.yaw = v.yaw; view.pitch = v.pitch; view.vy = view.vp = 0; aim = null;
+    if (!moving) view.fov = view.baseFov;
     buildHotspots();
     document.getElementById('roomName').textContent = scene.name;
     const url = new URL(location.href); url.searchParams.set('room', id); history.replaceState(null, '', url);
@@ -424,7 +446,8 @@
     try { await enterScene(h.goto); } catch (e) { say('房間載入失敗，請稍後再試'); }
     view.fov = view.baseFov * 0.8;
     fade.classList.remove('on');
-    await animateFov(view.baseFov, 450);
+    const target = scene.wide ? Math.min(view.baseFov, Math.atan(rad(scene.wide.hfov) * scene.wide.aspect / 2) * 360 / Math.PI * 0.96) : view.baseFov;
+    await animateFov(target, 450);
     moving = false;
   }
 
